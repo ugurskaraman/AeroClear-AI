@@ -1,9 +1,11 @@
 """Model loading, preprocessing and metrics. The only copy of this logic."""
 import hashlib
+import json
 import os
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
@@ -28,6 +30,14 @@ def load_model():
     model = tf.keras.models.load_model(MODEL, compile=False, safe_mode=True)
     model(tf.zeros([1, SIZE, SIZE, 3]), training=False)
     return model
+
+
+def compile_config():
+    """Loss and optimizer settings stored in the checkpoint."""
+    with ZipFile(MODEL) as z:
+        config = json.loads(z.read("config.json"))["compile_config"]
+    return {"loss": config["loss"], "optimizer": config["optimizer"]["class_name"],
+            "checkpoint_learning_rate": config["optimizer"]["config"]["learning_rate"]}
 
 
 def prepare(data):

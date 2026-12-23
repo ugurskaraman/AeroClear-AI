@@ -109,6 +109,26 @@ def test_model_and_every_activation(client):
         assert decode(r["maps"][0]["image"]).shape == tuple(r["shape"][:2])
 
 
+def test_model_settings_come_from_the_checkpoint(client):
+    info = client.get("/api/model").json()
+    assert info["training"]["loss"] == "mae" and info["training"]["optimizer"] == "Adam"
+    assert info["training"]["checkpoint_learning_rate"] == pytest.approx(0.0005)
+    assert info["limits"] == {"max_bytes": core.MAX_BYTES, "max_pixels": core.MAX_PIXELS}
+
+
+def test_page_is_served_and_works_offline(client):
+    page = client.get("/")
+    assert page.status_code == 200 and 'lang="tr"' in page.text
+    script = client.get("/app.js")
+    assert script.headers["content-type"].startswith("text/javascript")
+    assert client.get("/fonts/SourceSans3VF.woff2").status_code == 200
+    for path in (core.ROOT / "static").glob("*.*"):
+        source = path.read_text(encoding="utf-8").replace("http://www.w3.org/2000/svg", "")
+        assert "http://" not in source and "https://" not in source and "//cdn" not in source, path
+
+
 def test_results(client, prepared):
     r = client.get("/api/results").json()
     assert r["test"]["count"] == 108 and "history" in r
+    assert [r["split"][k]["count"] for k in ("train", "validation", "test")] == [338, 54, 108]
+    assert r["validation"]["match"]

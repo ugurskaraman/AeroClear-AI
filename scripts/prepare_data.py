@@ -31,6 +31,7 @@ EXPECTED = {f"{side}/{i}.png" for side in ("cloud", "label") for i in range(500)
 NAMES = ("psnr", "ssim", "mae")
 README = {"input": {"psnr": 17.79, "ssim": 0.8153, "mae": 0.11588},
           "output": {"psnr": 23.26, "ssim": 0.8558, "mae": 0.06701}}
+RECORD = json.loads((core.ROOT / "aeroclear" / "training.json").read_text(encoding="utf-8"))
 DECIMALS = {"psnr": 2, "ssim": 4, "mae": 5}
 
 
@@ -154,6 +155,9 @@ def main():
     parts, groups = split()
     model = core.load_model()
     rows = [{"id": i, "group": groups[i], **evaluate(model, read, i)} for i in parts["test"]]
+    validation = {i: evaluate(model, read, i) for i in parts["validation"]}
+    validation_mean = means(list(validation.values()))
+    validation_match = round(validation_mean["output"]["mae"], 5) == RECORD["best_val_mae"]
     mean = means(rows)
     comparison = compare_readme(mean)
     history = read_history()
@@ -173,11 +177,15 @@ def main():
             (gallery / f"{side}_{i}.png").write_bytes(read(f"{side}/{i}.png"))
         with Image.open(io.BytesIO(read(f"cloud/{i}.png"))) as im:
             im.resize((128, 128), Image.Resampling.LANCZOS).save(gallery / f"thumb_{i}.png")
-        row = by_id.get(i) or evaluate(model, read, i)
+        row = by_id.get(i) or validation[i]
         samples.append({**pick, "metrics": {k: row[k] for k in ("input", "output")}})
     write_json(gallery / "samples.json", samples)
     write_json(OUT / "results.json", {
         "source": source, "model_sha256": core.SHA256,
+        "split": {name: {"count": len(ids), "groups": len({groups[i] for i in ids})}
+                  for name, ids in parts.items()},
+        "validation": {"count": len(validation), "mean": validation_mean,
+                       "readme_mae": RECORD["best_val_mae"], "match": validation_match},
         "test": {"count": len(rows), "mean": mean, "readme_comparison": comparison,
                  "higher_mae_count": sum(gain(r) < 0 for r in rows), "pairs": rows},
         "history": history})
@@ -185,12 +193,14 @@ def main():
     for c in comparison:
         print(f"{c['side']:<6} {c['metric']:<4} README {c['readme']:<8} computed "
               f"{c['computed']:.5f}  {'OK' if c['match'] else 'MISMATCH'}")
+    print(f"validation mae README {RECORD['best_val_mae']} computed "
+          f"{validation_mean['output']['mae']:.5f}  {'OK' if validation_match else 'MISMATCH'}")
     for s in samples:
         print(f"gallery {s['id']:>3} {s['split']:<10} {s['quality']:<5} "
               f"MAE gain {gain(s['metrics']):+.5f}  {s['label']}")
     print("Pairs with higher MAE:", sum(gain(r) < 0 for r in rows), "of", len(rows))
     print("Training history:", "written" if history else "absent, left empty")
-    return 0 if all(c["match"] for c in comparison) else 1
+    return 0 if validation_match and all(c["match"] for c in comparison) else 1
 
 
 if __name__ == "__main__":

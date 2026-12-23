@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import mimetypes
 import struct
 import threading
 import time
@@ -12,10 +13,15 @@ from typing import Annotated
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import core
+
+# Windows can map .js to text/plain in the registry, which blocks JavaScript modules.
+for kind, suffix in (("text/javascript", ".js"), ("text/css", ".css"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(kind, suffix)
 
 GENERATED = core.ROOT / "generated"
 MAX_BODY = 2 * core.MAX_BYTES + 64 * 1024  # image + reference + form fields
@@ -47,7 +53,9 @@ async def limit_body(request: Request, call_next):
             return JSONResponse({"detail": "Content-Length başlığı gerekli."}, 411)
         if int(length) > MAX_BODY:
             return JSONResponse({"detail": TOO_LARGE}, 413)
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-cache"  # never show a stale page after an update
+    return response
 
 
 def data_uri(raw):
@@ -197,6 +205,9 @@ def model_info():
             "input_shape": list(model.input_shape[1:]),
             "output_shape": list(model.output_shape[1:]),
             "parameters": model.count_params(),
+            "training": {**core.compile_config(),
+                         **read_json(core.ROOT / "aeroclear" / "training.json")},
+            "limits": {"max_bytes": core.MAX_BYTES, "max_pixels": core.MAX_PIXELS},
             "trainable_parameters": int(sum(np.prod(w.shape) for w in model.trainable_weights)),
             "layers": [{"name": layer.name, "type": type(layer).__name__,
                         "output_shape": list(layer.output.shape[1:]),
@@ -209,3 +220,6 @@ def results():
     if data is None:
         return {"source": None, "test": None, "history": None, "message": NOT_PREPARED}
     return {**data, "message": None}
+
+
+app.mount("/", StaticFiles(directory=core.ROOT / "static", html=True), name="static")

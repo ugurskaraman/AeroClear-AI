@@ -32,9 +32,9 @@ Open the local URL printed in the terminal, usually http://127.0.0.1:8501. Keep 
 
 For 512 × 512 inputs, the app averages 2 × 2 blocks as in training. For other sizes it resizes the central square to 256 × 256. It accepts PNG or JPEG files up to 12 MB and 20 million pixels. The output may shift colors or soften detail. It cannot verify missing terrain.
 
-## Local API
+## Analysis panel
 
-The FastAPI backend for the new interface shares its model code with app.py through aeroclear/core.py. Place the original RICE1.zip in data/, or the extracted copy in data/RICE_DATASET/RICE1. Add AeroClear_Validation.zip to data/ to include the training history. Prepare the data once, then start the server at http://127.0.0.1:8000.
+The panel is plain HTML, CSS and JavaScript in static/, served by a local FastAPI backend. It needs no build step and no network. Interface text is in static/strings.js. The backend shares its model code with app.py through aeroclear/core.py. Place the original RICE1.zip in data/, or the extracted copy in data/RICE_DATASET/RICE1. Add AeroClear_Validation.zip to data/ to include the training history. Prepare the data once, then start the server and open http://127.0.0.1:8000. Press F for presentation mode, the arrow keys to move the slider, N or P to change the sample and Esc to leave.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/prepare_data.py
