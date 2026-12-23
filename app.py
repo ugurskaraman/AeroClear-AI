@@ -1,50 +1,15 @@
 """Offline RGB restoration with the fixed AeroClear checkpoint."""
-import hashlib
-import os
-from io import BytesIO
-from pathlib import Path
-
-os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
-os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
-
 import numpy as np
 import streamlit as st
-from PIL import Image, ImageOps
+from PIL import Image
 
-SIZE = 256
-MODEL = Path(__file__).resolve().parent / "models" / "aeroclear_model.keras"
-SHA256 = "9e0defda4327add26534475666cc8914a737f1eced8fb393ffa8e13a48aa2b31"
+from aeroclear import core
+from aeroclear.core import predict, prepare, scores
 
 
 @st.cache_resource(show_spinner="Loading the local model…")
 def load_model():
-    if not MODEL.is_file() or hashlib.sha256(MODEL.read_bytes()).hexdigest() != SHA256:
-        raise ValueError("Restore the original models/aeroclear_model.keras file.")
-    import tensorflow as tf
-    model = tf.keras.models.load_model(MODEL, compile=False, safe_mode=True)
-    model(tf.zeros([1, SIZE, SIZE, 3]), training=False)
-    return model
-
-
-def prepare(data):
-    with Image.open(BytesIO(data), formats=["PNG", "JPEG"]) as im:
-        if im.width * im.height > 20_000_000:
-            raise ValueError("Choose an image with at most 20 million pixels.")
-        image = ImageOps.exif_transpose(im).convert("RGB")
-    original = image.size
-    if original == (512, 512):
-        rgb = np.asarray(image, np.float32).reshape(SIZE, 2, SIZE, 2, 3).mean((1, 3))
-    else:
-        resized = ImageOps.fit(image, (SIZE, SIZE), method=Image.Resampling.LANCZOS)
-        rgb = np.asarray(resized, dtype=np.float32)
-    return rgb / 255.0, original
-
-
-def scores(rgb, target):
-    import tensorflow as tf
-    return (float(tf.image.psnr(rgb, target, 1.0)),
-            float(tf.image.ssim(rgb, target, 1.0)),
-            float(np.abs(rgb - target).mean()))
+    return core.load_model()
 
 
 def main():
@@ -75,10 +40,11 @@ def main():
         return
     if original[0] != original[1]:
         st.caption("The preview uses the central square of the image.")
-    with st.spinner("Enhancing image…"):
-        pred = model(rgb[None], training=False).numpy()[0]
-    if pred.shape != rgb.shape or not np.isfinite(pred).all():
-        st.error("Could not compute a valid RGB image.")
+    try:
+        with st.spinner("Enhancing image…"):
+            pred = predict(model, rgb)
+    except RuntimeError as exc:
+        st.error(str(exc))
         return
     left, right = st.columns(2, gap="medium")
     left.markdown("**Original input**")

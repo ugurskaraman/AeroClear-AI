@@ -32,13 +32,34 @@ Open the local URL printed in the terminal, usually http://127.0.0.1:8501. Keep 
 
 For 512 × 512 inputs, the app averages 2 × 2 blocks as in training. For other sizes it resizes the central square to 256 × 256. It accepts PNG or JPEG files up to 12 MB and 20 million pixels. The output may shift colors or soften detail. It cannot verify missing terrain.
 
+## Local API
+
+The FastAPI backend for the new interface shares its model code with app.py through aeroclear/core.py. Place the original RICE1.zip in data/, or the extracted copy in data/RICE_DATASET/RICE1. Add AeroClear_Validation.zip to data/ to include the training history. Prepare the data once, then start the server at http://127.0.0.1:8000.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/prepare_data.py
+.\.venv\Scripts\python.exe server.py
+```
+
+The script scores all 108 test pairs, compares the means with the table below and writes the gallery to generated/. Git ignores data/ and generated/. Only a ZIP can be checked against the reviewed archive checksum. For a folder, the script checks file names, format and duplicate images.
+
+| Endpoint | Purpose |
+|---|---|
+| GET /api/samples | Gallery with thumbnails and labels |
+| POST /api/enhance | Form fields: sample_id or image, optional reference and use_reference |
+| POST /api/activations | Form fields: layer, and sample_id or image |
+| GET /api/model | Layers, shapes and parameter counts |
+| GET /api/results | Test scores and training history |
+
+Run the tests with `pip install -r requirements-dev.txt` and `python -m pytest`.
+
 ## Training and evaluation
 
 Get [RICE1 from the authors](https://github.com/BUPTLdy/RICE_DATASET). The dataset is excluded from this repository. It contains paired Google Earth views with the cloud layer on and off. The original ZIP must contain cloud/0.png through cloud/499.png and the corresponding label files at the root.
 
 Open notebooks/AeroClear_Training.ipynb in Google Colab and select a GPU runtime. Upload the original RICE1.zip in the Files panel. Use train mode and run all cells. Save the automatically downloaded AeroClear_Validation.zip before closing the session.
 
-For evaluation of a fixed checkpoint, place both the original data and its AeroClear_Validation.zip in the Colab Files panel, change MODE to "test" and run all cells. This uses the saved model without retraining. A fresh run can vary across hardware. The demo verifies the supplied checkpoint by SHA-256. To use your own reviewed checkpoint, replace the model and update SHA256 in app.py to its verified digest.
+For evaluation of a fixed checkpoint, place both the original data and its AeroClear_Validation.zip in the Colab Files panel, change MODE to "test" and run all cells. This uses the saved model without retraining. A fresh run can vary across hardware. The demo verifies the supplied checkpoint by SHA-256. To use your own reviewed checkpoint, replace the model and update SHA256 in aeroclear/core.py to its verified digest.
 
 The project split keeps inferred neighboring tiles together. With seed 42, we used 338 pairs for training, 54 for validation and 108 for testing. Groups 0 and 3 form the test set. Group 7 forms the validation set. The model has 487,331 trainable parameters. Training stopped after 18 epochs. Epoch 12 had the lowest validation MAE (0.05005).
 

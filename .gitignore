@@ -17,3 +17,8 @@ samples/
 results/
 aeroclear_*/
 .DS_Store
+
+# RICE1 images and files generated from them
+data/
+generated/
+.pytest_cache/
