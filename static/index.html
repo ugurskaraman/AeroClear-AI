@@ -11,97 +11,51 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<svg hidden>
-  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
-  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></symbol>
-  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v12M7 11l5 5 5-5M4 16v4h16v-4"/></symbol>
-  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-  <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></symbol>
-</svg>
-<a class="skip" href="#analysis" data-t="skip"></a>
-
 <header class="top">
-  <p class="brand"><strong data-t="brand"></strong> <span data-t="tagline"></span></p>
-  <nav data-label="nav.label">
-    <a href="#analysis" data-t="nav.analysis"></a>
-    <a href="#results" data-t="nav.results"></a>
-    <a href="#model" data-t="nav.model"></a>
-    <a href="#limits" data-t="nav.limits"></a>
+  <a class="brand" href="#ana" data-t="app"></a>
+  <nav data-label="pages">
+    <a href="#sonuclar" data-t="results"></a>
+    <a href="#model" data-t="model"></a>
   </nav>
-  <button id="presentButton" class="button" type="button" aria-keyshortcuts="F"><svg class="icon"><use href="#i-full"/></svg><span data-t="present.enter"></span> <kbd data-t="present.key"></kbd></button>
 </header>
 
 <main>
-  <section id="analysis" class="analysis">
-    <aside class="gallery">
-      <h2 data-t="gallery.title"></h2>
-      <div id="galleryList" class="gallery-list"></div>
-      <div class="gallery-upload">
-        <button id="uploadButton" class="button" type="button"><svg class="icon"><use href="#i-up"/></svg><span data-t="gallery.upload"></span></button>
-        <p data-t="gallery.uploadHint"></p>
+  <section id="ana" class="home">
+    <div id="photo" class="photo" role="region" data-label="photo">
+      <div id="frame" class="frame" hidden>
+        <img id="before" draggable="false" alt="">
+        <canvas id="beforeMask" class="mask"></canvas>
+        <span class="tag" data-t="before"></span>
+        <div id="layer" class="layer">
+          <img id="after" draggable="false" alt="">
+          <canvas id="afterMask" class="mask"></canvas>
+          <span class="tag right" data-t="after"></span>
+        </div>
+        <div id="handle" class="handle" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" data-label="slider">
+          <span><svg class="icon" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span>
+        </div>
       </div>
-      <input id="imageFile" type="file" accept="image/png,image/jpeg" hidden>
-      <input id="referenceFile" type="file" accept="image/png,image/jpeg" hidden>
-    </aside>
-
-    <div class="viewer">
-      <div class="toolbar">
-        <div id="views" class="segmented" role="group" data-label="views.label"></div>
-        <a id="download" class="button" hidden><svg class="icon"><use href="#i-down"/></svg><span data-t="viewer.download"></span></a>
-      </div>
-      <div id="notice" class="notice" role="status" hidden>
+      <button id="full" class="full" type="button" data-label="full" data-title="full" hidden><svg class="icon" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+      <p id="busy" class="busy" role="status"></p>
+      <div id="toast" class="toast" role="alert" hidden>
         <p></p>
-        <button type="button" class="plain" data-label="notice.close"><svg class="icon"><use href="#i-x"/></svg></button>
+        <button type="button" data-label="close"><svg class="icon" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <div id="canvas" class="canvas" role="region" data-label="viewer.label" data-view="slider">
-        <div id="slider" class="frame" hidden>
-          <img id="sliderInput" draggable="false" alt="">
-          <span class="tag tag-left" data-t="viewer.input"></span>
-          <div id="outputLayer" class="layer">
-            <img id="sliderOutput" draggable="false" alt="">
-            <span class="tag tag-right" data-t="viewer.output"></span>
-          </div>
-          <div id="handle" class="handle" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" data-label="viewer.slider"><span><svg class="icon"><use href="#i-grip"/></svg></span></div>
-        </div>
-        <div id="side" class="side" hidden></div>
-        <div id="map" class="map" hidden>
-          <canvas role="img"></canvas>
-          <div class="legend"><p></p><div class="legend-bar"></div><div class="legend-ticks"></div><p class="legend-unit" data-t="viewer.scaleUnit"></p></div>
-        </div>
-        <div id="empty" class="empty" hidden></div>
-        <p id="busy" class="busy" role="status"></p>
-      </div>
-      <div class="status"><p id="caption"></p><p id="facts"></p></div>
     </div>
-
-    <aside class="metrics">
-      <h2 data-t="metrics.title"></h2>
-      <div id="metrics" aria-live="polite"></div>
-    </aside>
+    <div class="about">
+      <div class="about-head">
+        <h1 id="name"></h1>
+        <a id="save" class="button" data-t="save" hidden></a>
+      </div>
+      <div id="changes" aria-live="polite"></div>
+      <div id="tones" class="tones"></div>
+    </div>
+    <div id="grid" class="grid" role="group" data-label="photos"></div>
   </section>
-
-  <section id="results" class="section">
-    <h2 data-t="results.title"></h2>
-    <div id="resultsBody"></div>
-  </section>
-
-  <section id="model" class="section">
-    <h2 data-t="model.title"></h2>
-    <div id="modelBody"></div>
-  </section>
-
-  <section id="limits" class="section">
-    <h2 data-t="limits.title"></h2>
-    <p class="lead" data-t="limits.lead"></p>
-    <dl id="limitsList" class="limits"></dl>
-  </section>
+  <section id="sonuclar" class="page" hidden></section>
+  <section id="model" class="page" hidden></section>
 </main>
-
-<div id="drop" class="drop" hidden>
-  <div data-target="image"><p data-t="drop.image"></p></div>
-  <div data-target="reference"><p data-t="drop.reference"></p></div>
-</div>
-<p class="present-hint" data-t="present.hint"></p>
-<button id="presentExit" class="button present-exit" type="button" data-label="present.exit"><svg class="icon"><use href="#i-x"/></svg></button>
+<input id="file" type="file" accept="image/png,image/jpeg" hidden>
+<div id="drop" class="drop" hidden><p data-t="drop"></p></div>
 </body>
 </html>

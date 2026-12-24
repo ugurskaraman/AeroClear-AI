@@ -1,24 +1,26 @@
+# Environment and caches
 .venv/
 venv/
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
+.pytest_cache/
+.DS_Store
+.env
+.streamlit/secrets.toml
+
+# Archives, RICE1 images and everything generated from them
 *.zip
 *.npz
 *.png
 *.jpg
 *.jpeg
-.env
-.streamlit/secrets.toml
 RICE1/
 cloud/
 label/
 samples/
 results/
 aeroclear_*/
-.DS_Store
-
-# RICE1 images and files generated from them
 data/
 generated/
-.pytest_cache/
+demo/

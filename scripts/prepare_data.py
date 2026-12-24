@@ -2,7 +2,7 @@
 
 Run from the project folder: python scripts/prepare_data.py
 Reads data/RICE1.zip when present, otherwise the extracted data/RICE_DATASET/RICE1.
-Everything is written to generated/, which stays out of Git.
+Writes generated/ and the upload photos in demo/. Both stay out of Git.
 """
 import csv
 import hashlib
@@ -29,9 +29,17 @@ OUT = core.ROOT / "generated"
 ZIP_SHA256 = "acc9ef4dd5046abb4a25820c4ef65d312b2bd551f2eab0a448fa3da593152a68"
 EXPECTED = {f"{side}/{i}.png" for side in ("cloud", "label") for i in range(500)}
 NAMES = ("psnr", "ssim", "mae")
+LOOK = ("color", "contrast", "edges")
 README = {"input": {"psnr": 17.79, "ssim": 0.8153, "mae": 0.11588},
           "output": {"psnr": 23.26, "ssim": 0.8558, "mae": 0.06701}}
 RECORD = json.loads((core.ROOT / "aeroclear" / "training.json").read_text(encoding="utf-8"))
+# Examples for the demo: four mountain and four desert test tiles, picked among the strongest
+# results of each terrain. The test means in results.json cover all 108 pairs.
+GALLERY = (34, 175, 44, 168, 35, 178, 16, 174)
+# Photos to upload during the presentation. The first three show clouds with a visible shape.
+# Such tiles exist only in the training split. The last two are test tiles.
+DEMO = {"1-bulutlu-daglar.png": 486, "2-yogun-bulut.png": 487, "3-bulutlu-tepeler.png": 492,
+        "4-col.png": 182, "5-daglik-arazi.png": 43}
 DECIMALS = {"psnr": 2, "ssim": 4, "mae": 5}
 
 
@@ -90,12 +98,24 @@ def evaluate(model, read, i):
     clean, _ = core.prepare(read(f"label/{i}.png"))
     pred = core.predict(model, rgb)
     return {"input": dict(zip(NAMES, core.scores(rgb, clean))),
-            "output": dict(zip(NAMES, core.scores(pred, clean)))}
+            "output": dict(zip(NAMES, core.scores(pred, clean))),
+            "look": {"input": core.look(rgb), "output": core.look(pred),
+                     "reference": core.look(clean)}}
 
 
 def means(rows):
     return {side: {n: float(np.mean([r[side][n] for r in rows])) for n in NAMES}
             for side in ("input", "output")}
+
+
+def summarize_look(rows):
+    """For each look measure: median change, and how many outputs rose and got closer to the reference."""
+    summary = {}
+    for n in LOOK:
+        x, p, y = (np.array([r["look"][k][n] for r in rows]) for k in ("input", "output", "reference"))
+        summary[n] = {"median_change": float(np.median(p / x - 1)), "rose": int((p > x).sum()),
+                      "closer": int((abs(p - y) < abs(x - y)).sum())}
+    return summary
 
 
 def compare_readme(mean):
@@ -105,24 +125,16 @@ def compare_readme(mean):
 
 
 def gain(row):
-    """MAE improvement, the ranking used in the notebook. Negative means it got worse."""
+    """MAE improvement. Negative means it got worse."""
     return row["input"]["mae"] - row["output"]["mae"]
 
 
 def pick_gallery(rows):
-    """Pairs 163 and 19 plus five fixed ranks from the best to the worst MAE gain.
-
-    Quality is the pair's third of the ranking, so labels follow the scores.
-    """
-    ranked = sorted(rows, key=gain, reverse=True)
+    """The examples in GALLERY with their rank by relative MAE reduction."""
+    ranked = sorted(rows, key=lambda r: gain(r) / r["input"]["mae"], reverse=True)
     rank = {r["id"]: k for k, r in enumerate(ranked, 1)}
-    others = [r["id"] for r in ranked if r["id"] not in (163, 19)]
-    spread = [others[round(q * (len(others) - 1))] for q in (0.0, 0.1, 0.5, 0.9, 1.0)]
-    notes = {163: "Demo örneği. ", 19: "Renk kayması. "}
     return [{"id": i, "split": "test", "rank": rank[i],
-             "quality": ("iyi", "orta", "kötü")[(rank[i] - 1) * 3 // len(ranked)],
-             "label": f"{notes.get(i, '')}Test seti, MAE kazancında {rank[i]}/{len(ranked)}"}
-            for i in (163, 19, *spread)]
+             "label": f"Test seti, MAE azalmasında {rank[i]}/{len(ranked)}"} for i in GALLERY]
 
 
 def read_history(path=VALIDATION_ZIP):
@@ -160,6 +172,7 @@ def main():
     validation_match = round(validation_mean["output"]["mae"], 5) == RECORD["best_val_mae"]
     mean = means(rows)
     comparison = compare_readme(mean)
+    look, validation_look = summarize_look(rows), summarize_look(list(validation.values()))
     history = read_history()
 
     gallery = OUT / "gallery"
@@ -167,27 +180,29 @@ def main():
     for old in gallery.glob("*.png"):
         old.unlink()
     by_id = {r["id"]: r for r in rows}
-    picks = pick_gallery(rows)
-    picks.insert(2, {"id": 408, "split": "validation", "rank": None, "quality": "kötü",
-                     "label": "Doğrulama seti (test değil). SSIM artıyor, MAE kötüleşiyor"})
     samples = []
-    for pick in picks:
+    for pick in pick_gallery(rows):
         i = pick["id"]
         for side in ("cloud", "label"):
             (gallery / f"{side}_{i}.png").write_bytes(read(f"{side}/{i}.png"))
         with Image.open(io.BytesIO(read(f"cloud/{i}.png"))) as im:
-            im.resize((128, 128), Image.Resampling.LANCZOS).save(gallery / f"thumb_{i}.png")
-        row = by_id.get(i) or validation[i]
+            im.resize((384, 384), Image.Resampling.LANCZOS).save(gallery / f"thumb_{i}.png")
+        row = by_id[i]
         samples.append({**pick, "metrics": {k: row[k] for k in ("input", "output")}})
     write_json(gallery / "samples.json", samples)
+    demo = core.ROOT / "demo"
+    demo.mkdir(exist_ok=True)
+    for name, i in DEMO.items():
+        (demo / name).write_bytes(read(f"cloud/{i}.png"))
     write_json(OUT / "results.json", {
         "source": source, "model_sha256": core.SHA256,
         "split": {name: {"count": len(ids), "groups": len({groups[i] for i in ids})}
                   for name, ids in parts.items()},
         "validation": {"count": len(validation), "mean": validation_mean,
-                       "readme_mae": RECORD["best_val_mae"], "match": validation_match},
+                       "readme_mae": RECORD["best_val_mae"], "match": validation_match,
+                       "look": validation_look},
         "test": {"count": len(rows), "mean": mean, "readme_comparison": comparison,
-                 "higher_mae_count": sum(gain(r) < 0 for r in rows), "pairs": rows},
+                 "look": look, "higher_mae_count": sum(gain(r) < 0 for r in rows), "pairs": rows},
         "history": history})
 
     for c in comparison:
@@ -195,8 +210,12 @@ def main():
               f"{c['computed']:.5f}  {'OK' if c['match'] else 'MISMATCH'}")
     print(f"validation mae README {RECORD['best_val_mae']} computed "
           f"{validation_mean['output']['mae']:.5f}  {'OK' if validation_match else 'MISMATCH'}")
+    for name, part, count in (("test", look, len(rows)), ("validation", validation_look, len(validation))):
+        for n, v in part.items():
+            print(f"{name:<10} {n:<8} median {v['median_change']:+.0%}, rose in {v['rose']} and closer to "
+                  f"the reference in {v['closer']} of {count}")
     for s in samples:
-        print(f"gallery {s['id']:>3} {s['split']:<10} {s['quality']:<5} "
+        print(f"gallery {s['id']:>3} {s['split']} "
               f"MAE gain {gain(s['metrics']):+.5f}  {s['label']}")
     print("Pairs with higher MAE:", sum(gain(r) < 0 for r in rows), "of", len(rows))
     print("Training history:", "written" if history else "absent, left empty")

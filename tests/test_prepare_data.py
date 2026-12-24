@@ -55,7 +55,8 @@ def test_generated_results():
     assert all(c["match"] for c in pd.compare_readme(pd.means(rows)))
     samples = json.loads((pd.OUT / "gallery" / "samples.json").read_text(encoding="utf-8"))
     assert len({s["id"] for s in samples}) == 8
-    assert {s["id"]: s["split"] for s in samples}[408] == "validation"
-    assert {s["quality"] for s in samples} == {"iyi", "orta", "kötü"}
-    worst = min(rows, key=pd.gain)["id"]
-    assert {s["id"]: s["rank"] for s in samples}[worst] == 108
+    assert {s["id"] for s in samples} <= {r["id"] for r in rows}
+    best = max(rows, key=lambda r: pd.gain(r) / r["input"]["mae"])["id"]
+    assert {s["id"]: s["rank"] for s in samples}[best] == 1
+    # README: all three measures rose and got closer to the cloud-free photo in every test pair.
+    assert all(v["rose"] == v["closer"] == 108 for v in data["test"]["look"].values())

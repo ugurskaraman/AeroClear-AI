@@ -51,6 +51,15 @@ def test_changed_checkpoint_is_refused(tmp_path, monkeypatch):
         core.load_model.__wrapped__()
 
 
+def test_look_measures():
+    flat = core.look(np.full((256, 256, 3), .5, np.float32))
+    assert flat == pytest.approx({"color": 0, "contrast": 0, "edges": 0}, abs=1e-6)
+    stripes = np.zeros((256, 256, 3), np.float32)
+    stripes[:, ::2] = [1, 0, 0]
+    # Every other column is pure red (brightness .299), the rest is black.
+    assert core.look(stripes) == pytest.approx({"color": .5, "contrast": .1495, "edges": .299}, abs=1e-4)
+
+
 def test_pair_163():
     try:
         read, _ = prepare_data.open_source()

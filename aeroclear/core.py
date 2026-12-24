@@ -69,3 +69,18 @@ def scores(rgb, target):
     return (float(tf.image.psnr(rgb, target, 1.0)),
             float(tf.image.ssim(rgb, target, 1.0)),
             float(np.abs(rgb - target).mean()))
+
+
+def look(rgb):
+    """Color, contrast and edge strength of an image in [0, 1]. Needs no reference.
+
+    color: mean HSV saturation. contrast: mean standard deviation of brightness inside
+    16 x 16 px blocks. edges: mean brightness step between neighboring pixels.
+    """
+    high = rgb.max(-1)
+    gray = rgb @ np.array([.299, .587, .114], np.float32)
+    n = SIZE // 16
+    step = np.hypot(np.diff(gray, axis=0)[:, :-1], np.diff(gray, axis=1)[:-1])
+    return {"color": float(((high - rgb.min(-1)) / np.maximum(high, 1e-3)).mean()),
+            "contrast": float(gray.reshape(n, 16, n, 16).std((1, 3)).mean()),
+            "edges": float(step.mean())}

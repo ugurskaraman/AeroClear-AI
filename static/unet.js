@@ -18,17 +18,17 @@ export function toBlocks(model) {
   const bottleneck = down.pop();
   const single = (role, name, layer) => ({ role, name, layers: [layer] });
   return {
-    encoder: down.map((b, i) => ({ ...b, role: "encoder", name: T.model.encoder(i + 1) })),
-    bottleneck: { ...bottleneck, role: "bottleneck", name: T.model.bottleneck },
-    decoder: ups.map((b, i) => ({ ...b, role: "decoder", name: T.model.decoder(i + 1) })),
-    correction: single("correction", T.model.correction, correction),
-    output: single("output", T.model.output, model.layers.at(-1)),
+    encoder: down.map((b, i) => ({ ...b, role: "encoder", name: T.unet.encoder(i + 1) })),
+    bottleneck: { ...bottleneck, role: "bottleneck", name: T.unet.bottleneck },
+    decoder: ups.map((b, i) => ({ ...b, role: "decoder", name: T.unet.decoder(i + 1) })),
+    correction: single("correction", T.unet.correction, correction),
+    output: single("output", T.unet.output, model.layers.at(-1)),
   };
 }
 
 const shape = (block) => block.layers.at(-1).output_shape;
 
-/** getSource() returns { fields, name } for the selected image, or null. */
+/** getSource() returns the form fields of the open photo, or null. */
 export function unet(model, getSource) {
   const blocks = toBlocks(model);
   const depth = blocks.encoder.length;
@@ -36,7 +36,7 @@ export function unet(model, getSource) {
   const columns = 2 * depth + 1;
   const columnX = (i) => 225 + i * (850 / (columns - 1));
   const buttons = new Map();
-  let selected = null, layer = null, request = null, stale = true, visible = false;
+  let selected = null, request = null, stale = true, visible = false;
 
   const size = (b) => ({ w: 34 + 7 * Math.sqrt(shape(b)[2]), h: 52 + 6 * Math.sqrt(shape(b)[0]) });
   const place = (b, x, y) => Object.assign(b, { x, y, ...size(b) });
@@ -65,7 +65,7 @@ export function unet(model, getSource) {
     const [side, , channels] = shape(b);
     const press = () => { select(b); features.scrollIntoView({ block: "nearest" }); };
     const group = s("g", { class: "block", role: "button", tabindex: 0, "aria-pressed": "false",
-      "aria-label": `${T.model.open(b.name)}, ${T.model.channels(channels)}, ${side}×${side}`, onclick: press,
+      "aria-label": `${T.unet.open(b.name)}, ${T.unet.channels(channels)}, ${side}×${side}`, onclick: press,
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); press(); } } },
     b.role === "output" && images.output,
     s("rect", { x: left(b), y: top(b), width: b.w, height: b.h, rx: 3 }),
@@ -77,41 +77,39 @@ export function unet(model, getSource) {
     return group;
   };
   const all = [...blocks.encoder, blocks.bottleneck, ...blocks.decoder, blocks.correction, blocks.output];
-  const svg = s("svg", { viewBox: `0 0 1450 ${levelY(depth) + 85}`, role: "group", "aria-label": T.model.diagram },
+  const svg = s("svg", { viewBox: `0 0 1450 ${levelY(depth) + 85}`, role: "group", "aria-label": T.unet.diagram },
     s("defs", {}, s("marker", { id: "head", viewBox: "0 0 8 8", refX: 4, refY: 4, markerWidth: 5, markerHeight: 5, orient: "auto" }, s("path", { class: "wire-head", d: "M0 0L8 4L0 8z" }))),
-    wires, images.input, s("text", { x: input.x, y: bottom(input) + 26 }, T.model.input),
+    wires, images.input, s("text", { x: input.x, y: bottom(input) + 26 }, T.unet.input),
     all.map(node),
-    s("circle", { cx: addX, cy: levelY(0), r: 17, fill: "#101715", stroke: "#a9b7b1", "stroke-width": 2.5 }), s("text", { class: "big", x: addX, y: levelY(0) + 9 }, "+"),
-    s("text", { class: "quiet", x: columnX(depth), y: levelY(0) - 14 }, T.model.skip),
-    s("text", { class: "quiet", x: columnX(depth), y: 32 }, T.model.residual));
+    s("circle", { cx: addX, cy: levelY(0), r: 17, class: "plus" }), s("text", { class: "big", x: addX, y: levelY(0) + 9 }, "+"),
+    s("text", { class: "quiet", x: columnX(depth), y: levelY(0) - 14 }, T.unet.skip),
+    s("text", { class: "quiet", x: columnX(depth), y: 32 }, T.unet.residual));
 
   const title = h("h3", {});
-  const layers = h("div", { class: "segmented", role: "group", "aria-label": T.model.layer });
   const text = h("p", { role: "status" });
   const grid = h("div", { class: "feature-grid" });
 
   async function load() {
     const source = getSource();
-    if (!source || !selected) { text.textContent = T.model.mapsWaiting; return; }
+    if (!source || !selected) { text.textContent = T.unet.mapsWaiting; return; }
     if (!visible) { stale = true; return; }
     stale = false;
     request?.abort();
     const mine = request = new AbortController();
     const form = new FormData();
-    form.append("layer", layer);
-    for (const [k, v] of Object.entries(source.fields)) form.append(k, v);
-    title.textContent = T.model.mapsTitle(selected.name, source.name);
-    text.textContent = T.model.mapsLoading;
+    form.append("layer", selected.layers.at(-1).name);
+    for (const [k, v] of Object.entries(source)) form.append(k, v);
+    text.textContent = T.unet.mapsLoading;
     try {
       const data = await api("/api/activations", form, mine.signal);
       const figures = await Promise.all(data.maps.map(async (map) => {
-        const canvas = h("canvas", { role: "img", "aria-label": T.model.channel(map.channel) });
+        const canvas = h("canvas", { role: "img", "aria-label": T.unet.channel(map.channel) });
         await paintMap(canvas, map.image);
-        return h("figure", {}, canvas, h("figcaption", {}, T.model.channel(map.channel)));
+        return h("figure", {}, canvas, h("figcaption", {}, T.unet.channel(map.channel)));
       }));
       if (mine.signal.aborted) return;
       grid.replaceChildren(...figures);
-      text.textContent = T.model.mapsText(data.maps.length, data.shape[2], data.shape[1], data.shape[0]);
+      text.textContent = T.unet.mapsText(data.maps.length, data.shape[2]);
     } catch (error) {
       if (error.name === "AbortError") return;
       grid.replaceChildren();
@@ -119,21 +117,15 @@ export function unet(model, getSource) {
     }
   }
 
-  function pickLayer(name) {
-    layer = name;
-    layers.hidden = selected.layers.length < 2;
-    layers.replaceChildren(...selected.layers.map((l) =>
-      h("button", { type: "button", "aria-pressed": String(l.name === name), onclick: () => pickLayer(l.name) }, l.name)));
-    load();
-  }
   function select(b) {
     selected = b;
     for (const [other, group] of buttons) group.setAttribute("aria-pressed", String(other === b));
-    pickLayer(b.layers.at(-1).name);
+    title.textContent = b.name;
+    load();
   }
 
-  const features = h("div", { class: "features" }, h("div", { class: "features-head" }, title, layers), text, grid);
-  const box = h("div", {}, h("div", { class: "unet", tabindex: "0", "aria-label": T.model.diagram, role: "region" }, svg), features);
+  const features = h("div", { class: "features" }, title, text, grid);
+  const box = h("div", {}, h("div", { class: "unet", tabindex: "0", "aria-label": T.unet.diagram, role: "region" }, svg), features);
   // Compute maps only once the section is on screen.
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible && stale) load(); }, { rootMargin: "200px" }).observe(box);
   select(blocks.encoder[0]);

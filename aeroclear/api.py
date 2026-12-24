@@ -160,6 +160,7 @@ def enhance(sample_id: Annotated[int | None, Form()] = None,
         "change_map": images["change_map"], "error_map": images.get("error_map"),
         "map_scale_max": top, "inference_ms": elapsed,
         "original_size": list(size), "center_cropped": size[0] != size[1],
+        "look": {"input": core.look(rgb), "output": core.look(pred)},
         "metrics": None if clean is None else {
             "input": named(core.scores(rgb, clean)), "output": named(core.scores(pred, clean))},
         "warning": warning}

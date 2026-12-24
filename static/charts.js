@@ -1,93 +1,20 @@
 import { T } from "./strings.js";
-import { h, metric, num, s, signed, verdict } from "./util.js";
-
-const NAMES = ["psnr", "ssim", "mae"];
-
-/** One metric: values, verdict and a track from input to output. */
-export function metricRow(name, before, after, range) {
-  const text = T.metrics[name];
-  const state = verdict(name, before, after);
-  const values = [before, after].filter((v) => v !== null);
-  const low = Math.min(range[0], ...values);
-  const high = Math.max(range[1], ...values);
-  const at = (v) => (v === null ? 100 : ((v - low) / (high - low)) * 100);
-  const [a, b] = [at(before), at(after)];
-  const change = before === null || after === null ? "" : signed(name, after - before) + " ";
-  const arrow = { better: name === "mae" ? "▼ " : "▲ ", worse: name === "mae" ? "▲ " : "▼ ", same: "" }[state];
-  return h("article", { class: `metric ${state === "worse" ? "worsened" : ""}` },
-    h("div", { class: "metric-head" }, h("h3", {}, text.name), h("span", {}, text.good)),
-    h("div", { class: "metric-values" },
-      h("span", { class: "from", "aria-label": `${T.metrics.from} ${metric(name, before)}` }, metric(name, before)),
-      h("span", { class: "arrow", "aria-hidden": "true" }, "→"),
-      h("span", { class: "to", "aria-label": `${T.metrics.to} ${metric(name, after)}` }, metric(name, after), text.unit && h("small", {}, " " + text.unit))),
-    h("p", { class: `verdict ${state}` }, arrow + change + T.metrics[state]),
-    h("div", { class: "track-row", "aria-hidden": "true" }, h("span", {}, metric(name, low)), h("div", { class: "track" },
-      h("i", { style: { left: `${Math.min(a, b)}%`, width: `${Math.abs(a - b)}%` } }),
-      h("b", { style: { left: `${a}%` } }), h("b", { class: "to", style: { left: `${b}%` } })), h("span", {}, metric(name, high))),
-    h("p", { class: "metric-text" }, text.text));
-}
-
-/** Lowest and highest value of each metric over all test inputs and outputs. */
-export function testRanges(pairs) {
-  return Object.fromEntries(NAMES.map((n) => {
-    const all = pairs.flatMap((p) => [p.input[n], p.output[n]]);
-    return [n, [Math.min(...all), Math.max(...all)]];
-  }));
-}
-
-export function meansTable(test) {
-  const R = T.results;
-  return h("table", { class: "means" },
-    h("thead", {}, h("tr", {}, [R.metric, R.input, R.output, R.change, R.worsened].map((t) => h("th", { scope: "col" }, t)))),
-    h("tbody", {}, NAMES.map((n) => {
-      const [a, b] = [test.mean.input[n], test.mean.output[n]];
-      const worse = test.pairs.filter((p) => verdict(n, p.input[n], p.output[n]) === "worse").length;
-      return h("tr", {}, h("td", {}, T.metrics[n].name), h("td", {}, metric(n, a)), h("td", { class: "strong" }, metric(n, b)),
-        h("td", { class: verdict(n, a, b) }, signed(n, b - a)), h("td", {}, R.worsenedValue(worse, test.count)));
-    })));
-}
-
-export function pairsTable(pairs) {
-  const R = T.results;
-  return h("details", {}, h("summary", {}, R.table), h("div", { class: "scroll", tabindex: "0" }, h("table", {},
-    h("thead", {}, h("tr", {}, h("th", { scope: "col" }, R.id),
-      NAMES.flatMap((n) => [R.input, R.output].map((side) => h("th", { scope: "col" }, `${T.metrics[n].name} ${side.toLocaleLowerCase("tr")}`))))),
-    h("tbody", {}, pairs.map((p) => h("tr", {}, h("td", {}, String(p.id)),
-      NAMES.flatMap((n) => ["input", "output"].map((side) => h("td", {}, metric(n, p[side][n]))))))))));
-}
-
-function ticks(low, high, count) {
-  const raw = (high - low) / count;
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((k) => k * power).find((k) => k >= raw);
-  const out = [];
-  for (let v = Math.ceil(low / step) * step; v <= high + step * 1e-6; v += step) out.push(v);
-  return { out, digits: Math.max(0, -Math.floor(Math.log10(step))) };
-}
+import { h, metric, num, s } from "./util.js";
 
 /** Redraw on resize so chart text keeps its real size on every screen. */
 function responsive(draw) {
   const box = h("div", { class: "chart" });
-  let width = 0;
+  let size = "";
   const redraw = () => {
     if (!box.clientWidth) return;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    box.replaceChildren(...draw(box.clientWidth, rem));
+    box.replaceChildren(...draw(box.clientWidth, rem, box.clientHeight));
   };
   new ResizeObserver(() => {
-    if (box.clientWidth !== width) { width = box.clientWidth; redraw(); }
+    const now = `${box.clientWidth} ${box.clientHeight}`;
+    if (now !== size) { redraw(); size = `${box.clientWidth} ${box.clientHeight}`; }
   }).observe(box);
   return { box, redraw };
-}
-
-function axes(W, H, m, x, y, tx, ty, xLabel, yLabel, rem) {
-  return [
-    ...ty.out.flatMap((v) => [
-      s("line", { class: "grid", x1: m.left, x2: W - m.right, y1: y(v), y2: y(v) }),
-      s("text", { x: m.left - .5 * rem, y: y(v) + .33 * rem, "text-anchor": "end" }, num(v, ty.digits))]),
-    ...tx.out.map((v) => s("text", { x: x(v), y: H - m.bottom + 1.4 * rem, "text-anchor": "middle" }, num(v, tx.digits))),
-    s("text", { x: (m.left + W - m.right) / 2, y: H - .3 * rem, "text-anchor": "middle" }, xLabel),
-    s("text", { x: 0, y: .9 * rem }, yLabel)];
 }
 
 function placeTip(tip, W, px, py) {
@@ -96,96 +23,249 @@ function placeTip(tip, W, px, py) {
   tip.style.left = `${Math.max(0, left)}px`;
   tip.style.top = `${Math.max(0, py - tip.offsetHeight - 8)}px`;
 }
+const key = (cls, label, value) => h("span", { class: "key" },
+  s("svg", { viewBox: "0 0 28 10", "aria-hidden": "true" }, s("path", { class: cls, d: "M0 5H28" })), label, value);
 
-/** Input vs output PSNR. Points in the gallery can be opened. */
-export function scatter(pairs, galleryIds, currentId, onOpen) {
-  return responsive((W, rem) => {
-    const H = Math.min(Math.max(W * .68, 18 * rem), 31 * rem);
-    const m = { left: 2.2 * rem, right: .8 * rem, top: 1.9 * rem, bottom: 3.4 * rem };
-    const xs = pairs.map((p) => p.input.psnr), ys = pairs.map((p) => p.output.psnr);
-    const x0 = Math.floor(Math.min(...xs)), x1 = Math.ceil(Math.max(...xs));
-    const y0 = Math.floor(Math.min(x0, ...ys)), y1 = Math.ceil(Math.max(...ys));
-    const x = (v) => m.left + ((v - x0) / (x1 - x0)) * (W - m.left - m.right);
-    const y = (v) => H - m.bottom - ((v - y0) / (y1 - y0)) * (H - m.top - m.bottom);
-    const tip = h("div", { class: "tip", hidden: true });
-    const show = (p) => {
-      tip.replaceChildren(h("strong", {}, T.results.tip(p.id)), h("br"), `${metric("psnr", p.input.psnr)} → ${metric("psnr", p.output.psnr)} dB`);
-      placeTip(tip, W, x(p.input.psnr), y(p.output.psnr));
+/* Önce / sonra */
+
+const percent = (fraction) => num(Math.abs(fraction) * 100);
+
+/** The same three measures for every photo, with the change against the cloudy version. */
+export function changes({ input, output }) {
+  const L = T.look;
+  return h("div", { class: "changes" }, Object.entries(L.names).map(([name, label]) => {
+    const before = input[name], after = output[name], top = Math.max(before, after) || 1;
+    const change = before === after ? 0 : after / before - 1;
+    const p = percent(change);
+    const bar = (cls, side, value) => h("div", { class: `bar ${cls}` }, h("span", {}, side),
+      h("i", {}, h("b", { style: { width: `${(value / top) * 100}%` } })));
+    return h("div", { class: change < 0 ? "change down" : "change" }, h("p", {}, label),
+      h("p", { class: "amount" }, change >= 9 ? L.huge : L.change(p === "0" ? "" : change < 0 ? "−" : "+", p)),
+      bar("was", T.before, before), bar("now", T.after, after));
+  }));
+}
+
+/* Tonlar */
+
+/** Brightness of every pixel, 0 to 1. */
+export async function readTones(uri) {
+  const image = new Image();
+  image.src = uri;
+  await image.decode();
+  const canvas = h("canvas", { width: image.naturalWidth, height: image.naturalHeight });
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  const tones = new Float32Array(data.length / 4);
+  for (let i = 0; i < tones.length; i++) tones[i] = (.299 * data[4 * i] + .587 * data[4 * i + 1] + .114 * data[4 * i + 2]) / 255;
+  return { width: canvas.width, height: canvas.height, tones };
+}
+
+const BINS = 512, POINTS = 140;
+function count(tones) {
+  const bins = new Float32Array(BINS);
+  for (const t of tones) bins[Math.min(BINS - 1, Math.floor(t * BINS))] += 1 / tones.length;
+  return bins;
+}
+const average = (tones) => tones.reduce((a, b) => a + b, 0) / tones.length;
+const spread = (tones) => {
+  const mean = average(tones);
+  return Math.sqrt(tones.reduce((a, b) => a + (b - mean) ** 2, 0) / tones.length);
+};
+/** What happened to the tones, in one sentence. */
+function toneText(before, after) {
+  if (spread(after) > spread(before)) return T.tones.wider;
+  return average(after) < average(before) ? T.tones.darker : T.tones.lighter;
+}
+/** The tones that matter in these photos, so narrow curves do not end up as a spike. */
+function toneRange(all) {
+  const edge = (bins, share) => { let sum = 0; return bins.findIndex((v) => (sum += v) >= share) / BINS; };
+  let low = Math.min(...all.map((b) => edge(b, .004))), high = Math.max(...all.map((b) => edge(b, .996)));
+  const pad = Math.max((high - low) * .08, (.24 - (high - low)) / 2);
+  return [Math.max(0, low - pad), Math.min(1, high + pad)];
+}
+
+/**
+ * Share of the photo in every tone, before and after, with the cloud-free photo when there is one.
+ * onTone(tone, reach) asks the photo to show one tone; onTone(null) shows everything again.
+ */
+export function toneChart(before, after, clear, onTone) {
+  const M = T.tones;
+  const series = [["was", T.before, before], ["now", T.after, after], ...(clear ? [["clear", M.clear, clear]] : [])]
+    .map(([cls, label, photo]) => ({ cls, label, bins: count(photo.tones), value: h("b", {}) }));
+  const [low, high] = toneRange(series.map((x) => x.bins));
+  const reach = (high - low) * .035;
+  const at = (i) => low + (i / (POINTS - 1)) * (high - low);
+  const blur = Math.max((high - low) * .017, .004);
+  for (const x of series) {
+    x.curve = Array.from({ length: POINTS }, (_, i) => x.bins.reduce((sum, v, b) => {
+      const d = ((b + .5) / BINS - at(i)) / blur;
+      return Math.abs(d) < 4 ? sum + v * Math.exp(-d * d / 2) : sum;
+    }, 0));
+  }
+  const top = Math.max(...series.flatMap((x) => x.curve)) * 1.04;
+  let morph = 1, tone = null, frame = 0, update = () => {};
+
+  const { box, redraw } = responsive((W, rem, H) => {
+    const floor = H - 1.7 * rem;
+    const x = (t) => ((t - low) / (high - low)) * W;
+    const y = (v) => floor - (v / top) * (floor - 4);
+    const line = (values) => values.map((v, i) => `${i ? "L" : "M"}${x(at(i)).toFixed(1)} ${y(v).toFixed(1)}`).join("");
+    const shapes = series.map((c) => ({ ...c, line: s("path", { class: `line ${c.cls}` }), area: s("path", { class: `area ${c.cls}` }) }));
+    const band = s("rect", { class: "band", y: 0, height: floor, width: x(low + 2 * reach) });
+    update = () => {
+      for (const c of shapes) {
+        // The "after" curve starts as the "before" curve and opens up.
+        const values = c.cls === "now" ? c.curve.map((v, i) => shapes[0].curve[i] + (v - shapes[0].curve[i]) * morph) : c.curve;
+        c.line.setAttribute("d", line(values));
+        c.area.setAttribute("d", `${line(values)}L${W} ${floor}L0 ${floor}Z`);
+      }
+      band.setAttribute("visibility", tone === null ? "hidden" : "visible");
+      if (tone !== null) band.setAttribute("x", x(tone - reach));
     };
-    const current = currentId();
-    // The open point is drawn last so nothing covers it.
-    const order = [...pairs].sort((a, b) => (a.id === current) - (b.id === current) || galleryIds.has(a.id) - galleryIds.has(b.id));
-    const dots = order.map((p) => {
-      const open = galleryIds.has(p.id);
-      const state = verdict("psnr", p.input.psnr, p.output.psnr);
-      return s("circle", {
-        class: `dot ${state === "worse" ? "worse" : ""} ${open ? "open" : ""} ${p.id === current ? "current" : ""}`,
-        cx: x(p.input.psnr), cy: y(p.output.psnr), r: (p.id === current ? .5 : open ? .4 : .33) * rem,
-        ...(open && { tabindex: 0, role: "button", "aria-label": T.results.tip(p.id), onfocus: () => show(p), onblur: () => { tip.hidden = true; },
-          onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(p.id); } } }),
-      });
-    });
-    const nearest = (e) => {
-      const box = root.getBoundingClientRect();
-      const [px, py] = [e.clientX - box.left, e.clientY - box.top];
-      const far = (p) => Math.hypot(x(p.input.psnr) - px, y(p.output.psnr) - py);
-      const best = pairs.reduce((a, b) => (far(b) < far(a) ? b : a));
-      return far(best) < 1.4 * rem ? best : null;
-    };
-    const lineEnd = Math.min(x1, y1);
-    const mine = pairs.find((p) => p.id === current);
+    update();
+    const point = (e) => { const r = root.getBoundingClientRect(); pick(low + ((e.clientX - r.left) / r.width) * (high - low)); };
     const root = s("svg", {
-      viewBox: `0 0 ${W} ${H}`, height: H, role: "group", "aria-label": T.results.scatterTitle,
-      onpointermove: (e) => { const p = nearest(e); if (p) show(p); else tip.hidden = true; },
-      onpointerleave: () => { tip.hidden = true; },
-      onclick: (e) => { const p = nearest(e); if (p && galleryIds.has(p.id)) onOpen(p.id); },
+      viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "slider", tabindex: 0, "aria-label": M.slider,
+      "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round((tone ?? (low + high) / 2) * 100),
+      onpointermove: point, onpointerdown: point, onpointerleave: () => pick(null), onpointercancel: () => pick(null), onblur: () => pick(null),
+      onkeydown: (e) => {
+        const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        e.stopPropagation();
+        pick((tone ?? (low + high) / 2) + step * (high - low) / 40);
+      },
     },
-    axes(W, H, m, x, y, ticks(x0, x1, 5), ticks(y0, y1, 5), T.results.xAxis, T.results.yAxis, rem),
-    s("line", { class: "identity", x1: x(x0), y1: y(x0), x2: x(lineEnd), y2: y(lineEnd) }),
-    s("text", { x: x(lineEnd) - .3 * rem, y: y(lineEnd) + 3.4 * rem, "text-anchor": "end" }, T.results.identity),
-    dots,
-    mine && s("text", { class: "strong", x: x(mine.input.psnr), y: y(mine.output.psnr) - .8 * rem, "text-anchor": "middle" }, String(current)));
+    s("line", { class: "floor", x1: 0, x2: W, y1: floor, y2: floor }), band,
+    shapes.map((c) => c.cls !== "clear" && c.area), shapes.map((c) => c.line),
+    s("text", { x: 0, y: H - .3 * rem }, M.dark), s("text", { x: W, y: H - .3 * rem, "text-anchor": "end" }, M.light));
+    return [root];
+  });
+
+  function pick(next) {
+    tone = next === null ? null : Math.min(high - reach, Math.max(low + reach, next));
+    for (const x of series) {
+      const share = tone === null ? 0 : x.bins.reduce((sum, v, b) => (Math.abs((b + .5) / BINS - tone) <= reach ? sum + v : sum), 0);
+      x.value.textContent = tone === null ? "" : M.share(num(share * 100));
+    }
+    const root = box.querySelector("svg");
+    if (tone !== null) { root?.setAttribute("aria-valuenow", Math.round(tone * 100)); root?.setAttribute("aria-valuetext", series.map((x) => `${x.label} ${x.value.textContent}`).join(", ")); }
+    update();
+    onTone(tone, reach);
+  }
+  function play() {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const begin = performance.now() + 250;
+    const step = (now) => {
+      const t = Math.min(Math.max((now - begin) / 900, 0), 1);
+      morph = 1 - (1 - t) ** 3;
+      update();
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    morph = 0;
+    frame = requestAnimationFrame(step);
+  }
+  play();
+  return {
+    stop: () => cancelAnimationFrame(frame),
+    nodes: [
+      h("div", { class: "tones-head" }, h("h2", {}, M.title),
+        h("p", { class: "keys" }, series.map((x) => key(`line ${x.cls}`, x.label, x.value)))),
+      h("p", { class: "quiet" }, toneText(before.tones, after.tones)),
+      box],
+    redraw,
+  };
+}
+
+/* Sonuçlar */
+
+export const METRICS = ["psnr", "ssim", "mae"];
+export const legend = () => h("p", { class: "keys" }, ["was", "now"].map((side) =>
+  h("span", { class: "key" }, h("i", { class: side }), side === "was" ? T.before : T.after)));
+
+/** One test mean: the result in large type, the change, and bars from before to after. */
+export function metricPanel(name, mean, onclick) {
+  const [short, full, note, unit] = T.test.metrics[name];
+  const [a, b] = [mean.input[name], mean.output[name]];
+  const change = name === "mae" ? `${b < a ? "−" : "+"}%${percent(1 - b / a)}` : `${b < a ? "−" : "+"}${metric(name, Math.abs(b - a))}${unit && ` ${unit}`}`;
+  const top = name === "ssim" ? 1 : Math.max(a, b);
+  const bar = (cls, label, value) => h("span", { class: `bar ${cls}` }, h("span", {}, label),
+    h("i", {}, h("b", { style: { width: `${(value / top) * 100}%` } })), h("span", {}, metric(name, value)));
+  return h("button", { type: "button", class: "metric", onclick },
+    h("span", { class: "metric-name" }, h("strong", {}, short), ` ${full}`),
+    h("span", { class: "figure" }, metric(name, b), unit && h("small", {}, ` ${unit}`), h("em", {}, change)),
+    bar("was", T.before, a), bar("now", T.after, b), h("span", { class: "quiet" }, note));
+}
+
+/** Two overlaid bars per test photo, before and after, from the best result to the worst. */
+export function metricBars(pairs, name, top, isOpen, nameOf, currentId, onOpen) {
+  const R = T.test, sign = name === "mae" ? 1 : -1;
+  const rows = [...pairs].sort((a, b) => sign * (a.output[name] - b.output[name]));
+  const unit = R.metrics[name][3];
+  const text = (v) => `${metric(name, v)}${unit && ` ${unit}`}`;
+  return responsive((W, rem) => {
+    const H = 11 * rem, floor = H - 1, step = W / rows.length, gap = Math.min(2, step / 4);
+    const tall = (v) => (v / top) * (H - 1.5 * rem);
+    const tip = h("div", { class: "tip", hidden: true });
+    const label = (r) => (isOpen(r.id) ? nameOf(r.id) : R.photo(r.id));
+    const show = (r, i) => {
+      tip.replaceChildren(h("strong", {}, label(r)), h("br"), `${T.before}: ${text(r.input[name])}`, h("br"), `${T.after}: ${text(r.output[name])}`);
+      placeTip(tip, W, i * step, floor - tall(Math.max(r.input[name], r.output[name])));
+    };
+    const root = s("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "group", "aria-label": R.chart(R.metrics[name][0]), onpointerleave: () => { tip.hidden = true; } },
+      s("line", { class: "floor", x1: 0, x2: W, y1: floor, y2: floor }),
+      rows.map((r, i) => {
+        const open = isOpen(r.id);
+        const bar = (cls, v) => ({ v, node: s("rect", { class: cls, x: i * step + gap / 2, width: step - gap, y: floor - tall(v), height: tall(v) }) });
+        // The shorter bar goes in front so both stay visible.
+        const bars = [bar("was", r.input[name]), bar("now", r.output[name])].sort((a, b) => b.v - a.v).map((b) => b.node);
+        return s("g", { class: `sample ${open ? "open" : ""} ${r.id === currentId() ? "current" : ""}`, onpointermove: () => show(r, i),
+          ...(open && { role: "button", tabindex: 0, "aria-label": `${label(r)}, ${T.before} ${text(r.input[name])}, ${T.after} ${text(r.output[name])}`, onclick: () => onOpen(r.id),
+            onfocus: () => show(r, i), onblur: () => { tip.hidden = true; }, onkeydown: (e) => { if (e.key === "Enter") onOpen(r.id); } }) },
+        s("rect", { class: "hit", x: i * step, y: 0, width: step, height: H }), bars);
+      }));
     return [root, tip];
   });
 }
 
-/** Training and validation loss per epoch. */
-export function historyChart(history) {
-  return responsive((W, rem) => {
-    const rows = history.epochs;
-    const H = Math.min(Math.max(W * .4, 16 * rem), 24 * rem);
-    const m = { left: 3.4 * rem, right: .8 * rem, top: 2 * rem, bottom: 3.4 * rem };
-    const all = rows.flatMap((r) => [r.loss, r.val_loss]);
-    const [x0, x1] = [rows[0].epoch, rows.at(-1).epoch];
-    const [y0, y1] = [Math.min(...all) * .95, Math.max(...all) * 1.02];
-    const x = (v) => m.left + ((v - x0) / (x1 - x0 || 1)) * (W - m.left - m.right);
-    const y = (v) => H - m.bottom - ((v - y0) / (y1 - y0 || 1)) * (H - m.top - m.bottom);
-    const path = (key) => rows.map((r, i) => `${i ? "L" : "M"}${x(r.epoch)} ${y(r[key])}`).join("");
+/* Model */
+
+/** Training and validation error per epoch. */
+export function historyChart(rows, best, held) {
+  const M = T.network, heldOut = held ? M.validation(held) : M.validationPlain;
+  const chart = responsive((W, rem) => {
+    const H = 17 * rem;
+    const m = { left: 3 * rem, right: .8 * rem, top: 1.8 * rem, bottom: 2.9 * rem };
+    const x1 = rows.at(-1).epoch, y1 = Math.max(...rows.flatMap((r) => [r.loss, r.val_loss])) * 1.05;
+    const x = (v) => m.left + ((v - 1) / (x1 - 1)) * (W - m.left - m.right);
+    const y = (v) => H - m.bottom - (v / y1) * (H - m.top - m.bottom);
+    const path = (name) => rows.map((r, i) => `${i ? "L" : "M"}${x(r.epoch)} ${y(r[name])}`).join("");
     const tip = h("div", { class: "tip", hidden: true });
-    const cross = s("line", { class: "grid", y1: m.top, y2: H - m.bottom, visibility: "hidden" });
-    const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
-    const tx = ticks(x0, x1, 8);
-    tx.out = tx.out.filter(Number.isInteger);
-    tx.digits = 0;
+    const cross = s("line", { class: "cross", y1: m.top, y2: H - m.bottom, visibility: "hidden" });
+    const chosen = rows.find((r) => r.epoch === best);
+    const near = W < 30 * rem ? 6 : 3;
     const root = s("svg", {
-      viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": T.results.historyTitle,
-      onpointerleave: hide,
+      viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": M.lossTitle,
+      onpointerleave: () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); },
       onpointermove: (e) => {
         const px = e.clientX - root.getBoundingClientRect().left;
         const r = rows.reduce((a, b) => (Math.abs(x(b.epoch) - px) < Math.abs(x(a.epoch) - px) ? b : a));
-        tip.replaceChildren(h("strong", {}, `${T.results.epoch} ${r.epoch}`), h("br"),
-          `${T.results.train} ${metric("mae", r.loss)}`, h("br"), `${T.results.validation} ${metric("mae", r.val_loss)}`);
-        cross.setAttribute("x1", x(r.epoch)); cross.setAttribute("x2", x(r.epoch)); cross.setAttribute("visibility", "visible");
-        placeTip(tip, W, x(r.epoch), y(r.val_loss));
+        tip.replaceChildren(h("strong", {}, M.epochAt(r.epoch)), h("br"), `${M.train}: ${num(r.loss, 3)}`, h("br"), `${heldOut}: ${num(r.val_loss, 3)}`);
+        for (const end of ["x1", "x2"]) cross.setAttribute(end, x(r.epoch));
+        cross.setAttribute("visibility", "visible");
+        placeTip(tip, W, x(r.epoch), y(Math.max(r.val_loss, r.loss)));
       },
     },
-    axes(W, H, m, x, y, tx, ticks(y0, y1, 4), T.results.epoch, T.results.loss, rem),
-    s("line", { class: "identity", x1: x(history.best_epoch), x2: x(history.best_epoch), y1: m.top, y2: H - m.bottom }),
-    cross, s("path", { class: "line-train", d: path("loss") }), s("path", { class: "line-validation", d: path("val_loss") }),
-    s("circle", { class: "dot", cx: x(history.best_epoch), cy: y(history.best_val_loss), r: .4 * rem }));
-    const key = (cls, label) => h("span", { style: { marginRight: "1.6rem" } },
-      s("svg", { width: 28, height: 10, style: { display: "inline", width: "28px", marginRight: ".5rem" } }, s("path", { class: cls, d: "M0 5H28" })), label);
-    return [h("p", { class: "chart-text" }, key("line-train", T.results.train), key("line-validation", T.results.validation)),
-      h("div", { style: { position: "relative" } }, root, tip)];
+    [0, .05, .1].filter((v) => v <= y1).map((v) => [
+      s("line", { class: "floor", x1: m.left, x2: W - m.right, y1: y(v), y2: y(v) }),
+      s("text", { x: m.left - .5 * rem, y: y(v) + .33 * rem, "text-anchor": "end" }, num(v, 2))]).flat(),
+    rows.filter((r) => r.epoch % near === 0).map((r) => s("text", { x: x(r.epoch), y: H - m.bottom + 1.4 * rem, "text-anchor": "middle" }, r.epoch)),
+    s("text", { x: x(x1), y: H - .15 * rem, "text-anchor": "end" }, M.epoch), s("text", { x: 0, y: .9 * rem }, M.error),
+    cross, s("path", { class: "line was", d: path("loss") }), s("path", { class: "line now", d: path("val_loss") }),
+    s("circle", { class: "spot now", cx: x(best), cy: y(chosen.val_loss), r: .45 * rem }),
+    s("text", { class: "strong", x: x(best), y: y(Math.min(chosen.val_loss, chosen.loss)) + 1.7 * rem, "text-anchor": "middle" }, M.chosen));
+    return [root, tip];
   });
+  return h("div", {}, h("p", { class: "keys" }, key("line was", M.train), key("line now", heldOut)), chart.box);
 }

@@ -19,14 +19,6 @@ const DIGITS = { psnr: 2, ssim: 4, mae: 5 };
 export const num = (v, digits = 0) =>
   new Intl.NumberFormat("tr-TR", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v);
 export const metric = (name, v) => (v === null ? "∞" : num(v, DIGITS[name]));
-export const signed = (name, v) => (v > 0 ? "+" : v < 0 ? "−" : "") + num(Math.abs(v), DIGITS[name]);
-
-/** "better", "worse" or "same". A null PSNR means a perfect match. */
-export function verdict(name, before, after) {
-  const [a, b] = [before ?? Infinity, after ?? Infinity];
-  if (a === b) return "same";
-  return (name === "mae" ? b < a : b > a) ? "better" : "worse";
-}
 
 export async function api(path, form, signal) {
   let response;
@@ -36,16 +28,12 @@ export async function api(path, form, signal) {
     if (error.name === "AbortError") throw error;
     throw new Error(T.errors.offline);
   }
-  const body = await response.json().catch(() => null);
-  if (!response.ok || !body) {
-    throw new Error(typeof body?.detail === "string" ? body.detail : T.errors.generic);
-  }
-  return body;
+  if (!response.ok) throw new Error(response.status === 400 ? T.errors.broken : T.errors.generic);
+  return response.json();
 }
 
 // One hue, dark to light: zero blends into the canvas, large values stand out.
 const RAMP = [[10, 17, 15], [22, 55, 72], [45, 116, 154], [122, 190, 226], [238, 249, 255]];
-export const RAMP_CSS = `linear-gradient(to right, ${RAMP.map((c) => `rgb(${c})`).join(", ")})`;
 const LUT = Array.from({ length: 256 }, (_, i) => {
   const x = (i / 255) * (RAMP.length - 1);
   const k = Math.min(Math.floor(x), RAMP.length - 2);

@@ -1,333 +1,305 @@
-import { historyChart, meansTable, metricRow, pairsTable, scatter, testRanges } from "./charts.js";
+import { changes, historyChart, legend, metricBars, metricPanel, METRICS, readTones, toneChart } from "./charts.js";
 import { T } from "./strings.js";
 import { unet } from "./unet.js";
-import { $, api, h, num, paintMap, metric, RAMP_CSS, verdict } from "./util.js";
+import { $, api, h, metric, num, paintMap, s } from "./util.js";
 
-const state = {
-  samples: [], limits: null, ranges: null,
-  source: null,   // { sample } or { file, reference }
-  result: null, view: "slider", position: 50, request: null, present: false,
-};
-let scatterChart = null, network = null;
+const state = { samples: [], limits: null, own: null, current: null, position: 50, request: null, tones: null };
+const isFull = () => document.body.classList.contains("is-full");
+const isBusy = () => "busy" in $("photo").dataset;
+/** Called with the API result whenever another photo opens. */
+const onPhoto = [];
 
-/* Metinler */
-const text = (path) => path.split(".").reduce((o, k) => o[k], T);
-document.title = T.page.title;
-document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = text(n.dataset.t); });
-document.querySelectorAll("[data-label]").forEach((n) => n.setAttribute("aria-label", text(n.dataset.label)));
-$("limitsList").append(...T.limits.items.map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))));
-document.querySelector(".legend-bar").style.background = RAMP_CSS;
+document.title = T.app;
+document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = T[n.dataset.t]; });
+document.querySelectorAll("[data-label]").forEach((n) => n.setAttribute("aria-label", T[n.dataset.label]));
+document.querySelectorAll("[data-title]").forEach((n) => { n.title = T[n.dataset.title]; });
+$("before").alt = T.before;
+$("after").alt = T.after;
 
-/* Kaydırıcı */
+/* Çizgi */
+let sweep = 0;
 function setPosition(p) {
   state.position = Math.min(100, Math.max(0, p));
   const shown = Math.round(state.position);
-  $("outputLayer").style.clipPath = `inset(0 0 0 ${state.position}%)`;
+  $("layer").style.clipPath = `inset(0 0 0 ${state.position}%)`;
   $("handle").style.left = `${state.position}%`;
   $("handle").setAttribute("aria-valuenow", shown);
-  $("handle").setAttribute("aria-valuetext", T.viewer.sliderValue(shown));
+  $("handle").setAttribute("aria-valuetext", T.sliderValue(shown));
 }
-function sliderKey(key) {
-  const step = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2, PageDown: -10, PageUp: 10, Home: -100, End: 100 }[key];
-  if (step) setPosition(state.position + step);
-  return Boolean(step);
+const stopSweep = () => cancelAnimationFrame(sweep);
+/** Open on the cloudy photo, then wipe it clean. The first time goes all the way across. */
+function reveal(first) {
+  stopSweep();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setPosition(50); return; }
+  const legs = first ? [[100, 100, 400], [100, 0, 1400], [0, 0, 400], [0, 50, 700]] : [[100, 100, 150], [100, 50, 650]];
+  const ease = (x) => (x < .5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2);
+  const begin = performance.now();
+  const step = (now) => {
+    let t = Math.max(now - begin, 0);
+    for (const [from, to, ms] of legs) {
+      if (t < ms) { setPosition(from + (to - from) * ease(t / ms)); sweep = requestAnimationFrame(step); return; }
+      t -= ms;
+    }
+    setPosition(50);
+  };
+  setPosition(100);
+  sweep = requestAnimationFrame(step);
 }
-const frame = $("slider");
+function moveBy(step) { stopSweep(); setPosition(state.position + step); }
 const follow = (e) => {
-  const box = frame.getBoundingClientRect();
+  const box = $("frame").getBoundingClientRect();
   setPosition(((e.clientX - box.left) / box.width) * 100);
 };
-frame.addEventListener("pointerdown", (e) => {
+$("frame").addEventListener("pointerdown", (e) => {
   if (e.button) return;
   e.preventDefault();
-  frame.setPointerCapture(e.pointerId);
+  stopSweep();
+  $("frame").setPointerCapture(e.pointerId);
   $("handle").focus({ preventScroll: true });
   follow(e);
 });
-frame.addEventListener("pointermove", (e) => { if (frame.hasPointerCapture(e.pointerId)) follow(e); });
+$("frame").addEventListener("pointermove", (e) => { if ($("frame").hasPointerCapture(e.pointerId)) follow(e); });
 
-/* Görünümler */
-function renderViews() {
-  const names = ["slider", "side", "change", ...(state.result?.error_map ? ["error"] : [])];
-  if (!names.includes(state.view)) state.view = "slider";
-  $("views").replaceChildren(...names.map((name) => h("button", {
-    type: "button", "aria-pressed": String(name === state.view), disabled: !state.result,
-    onclick: () => { state.view = name; renderViewer(); $("views").querySelector('[aria-pressed="true"]').focus(); },
-  }, T.views[name])));
-}
-function renderViewer() {
-  renderViews();
-  const r = state.result;
-  const view = state.present ? "slider" : state.view;
-  const isMap = view === "change" || view === "error";
-  $("canvas").dataset.view = isMap ? "map" : view;
-  $("slider").hidden = !r || view !== "slider";
-  $("side").hidden = !r || view !== "side";
-  $("map").hidden = !r || !isMap;
-  $("empty").hidden = Boolean(r);
-  $("download").hidden = !r;
-  if (!r) return;
-  $("sliderInput").src = r.input;
-  $("sliderInput").alt = T.viewer.input;
-  $("sliderOutput").src = r.output;
-  $("sliderOutput").alt = T.viewer.output;
-  const images = ["input", "output", "reference"].filter((k) => r[k]);
-  $("side").style.setProperty("--n", images.length);
-  $("side").replaceChildren(...images.map((k) => h("figure", {}, h("img", { src: r[k], alt: "" }), h("figcaption", {}, T.viewer[k]))));
-  if (isMap) {
-    const canvas = $("map").querySelector("canvas");
-    canvas.setAttribute("aria-label", T.viewer[`${view}Alt`]);
-    paintMap(canvas, r[`${view}_map`]);
-    $("map").querySelector(".legend p").textContent = T.viewer[`${view}Scale`];
-    $("map").querySelector(".legend-ticks").replaceChildren(
-      ...[0, .5, 1].map((k) => h("span", {}, num(k * r.map_scale_max, k ? 3 : 0))));
-  }
-}
-const sourceName = (source) => (source.sample ? T.viewer.sample(source.sample.id) : T.viewer.uploaded(source.file.name));
-function renderStatus() {
-  const { source, result: r } = state;
-  if (!r) { $("caption").textContent = $("facts").textContent = ""; return; }
-  $("caption").replaceChildren(h("strong", {}, sourceName(source)), source.sample ? ` · ${source.sample.label}` : "");
-  const [w, hgt] = r.original_size;
-  const side = network?.side;
-  $("facts").textContent = [side && T.viewer.size(w, hgt, side), r.center_cropped && T.viewer.cropped, T.viewer.time(num(r.inference_ms))].filter(Boolean).join(" · ");
-  $("download").href = r.output;
-  $("download").download = `aeroclear_${source.sample ? source.sample.id : source.file.name.replace(/\.[^.]+$/, "")}.png`;
-}
-
-/* Uyarı ve boş durum */
-function notice(message) {
-  $("notice").hidden = !message;
-  $("notice").querySelector("p").textContent = message || "";
-}
-$("notice").querySelector("button").addEventListener("click", () => notice(null));
-function showEmpty(title, message, retry) {
-  $("empty").replaceChildren(h("h3", {}, title), h("p", {}, message),
-    retry && h("button", { class: "button", type: "button", onclick: retry }, T.errors.retry));
-  $("empty").hidden = false;
-}
-
-/* Metrikler */
-function renderMetrics() {
-  const box = $("metrics");
-  const { result: r, source } = state;
-  if (!r) { box.replaceChildren(h("p", { class: "metric-note" }, T.metrics.waiting)); return; }
-  const pick = (label) => h("button", { class: "button", type: "button", onclick: () => $("referenceFile").click() }, label);
-  const remove = () => h("button", { class: "link", type: "button", onclick: () => run({ file: source.file, reference: null }) }, T.metrics.removeReference);
-  if (!r.metrics) {
-    box.replaceChildren(h("div", { class: "metric-none" }, h("h3", {}, T.metrics.noneTitle),
-      h("p", {}, r.warning || T.metrics.noReference),
-      source.file && pick(source.reference ? T.metrics.changeReference : T.metrics.addReference), " ",
-      source.reference && remove()));
-    return;
-  }
-  const { input, output } = r.metrics;
-  const rows = ["psnr", "ssim", "mae"].map((n) => {
-    const own = [input[n], output[n]].filter((v) => v !== null);
-    return metricRow(n, input[n], output[n], state.ranges?.[n] ?? [Math.min(0, ...own), Math.max(...own) * 1.2]);
-  });
-  box.replaceChildren(...rows, source.reference
-    ? h("div", { class: "metric-note" }, T.metrics.referenceName(source.reference.name), h("br"), remove())
-    : state.ranges ? h("p", { class: "metric-note" }, T.metrics.axis) : "");
-}
-
-/* Galeri */
-function renderGallery(message) {
-  if (!state.samples.length) { $("galleryList").replaceChildren(h("p", {}, message || T.gallery.empty)); return; }
-  const G = T.gallery;
-  $("galleryList").replaceChildren(...state.samples.map((sample) => h("button", {
-    class: "sample", type: "button", title: sample.label, "data-id": sample.id, "aria-pressed": "false",
-    "aria-label": G.item(sample.id, G.split[sample.split], G.quality[sample.quality]), onclick: () => run({ sample }),
-  }, h("img", { src: sample.thumbnail, alt: "" }),
-  h("div", {}, h("strong", {}, String(sample.id)), h("span", {}, G.quality[sample.quality])),
-  h("span", { class: "split", "data-split": sample.split }, G.split[sample.split]))));
-}
-function markGallery() {
-  const id = state.source?.sample?.id;
-  $("galleryList").querySelectorAll(".sample").forEach((b) => {
-    const on = Number(b.dataset.id) === id;
-    b.setAttribute("aria-pressed", String(on));
-    if (on) {
-      const list = $("galleryList"), a = b.getBoundingClientRect(), c = list.getBoundingClientRect();
-      if (a.top < c.top || a.bottom > c.bottom) list.scrollTop += a.top - c.top - 8;
-      if (a.left < c.left || a.right > c.right) list.scrollLeft += a.left - c.left - 16;
+/* Tonlar */
+let maskFrame = 0;
+/** Color one tone in the photo and dim the rest. */
+function showTone(tone, reach) {
+  cancelAnimationFrame(maskFrame);
+  maskFrame = requestAnimationFrame(() => {
+    for (const side of ["before", "after"]) {
+      const canvas = $(`${side}Mask`), { width, height, tones } = state.tones[side];
+      canvas.hidden = tone === null;
+      if (tone === null) continue;
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+      const context = canvas.getContext("2d");
+      const shade = context.createImageData(width, height);
+      for (let i = 0; i < tones.length; i++) {
+        if (Math.abs(tones[i] - tone) <= reach) shade.data.set([110, 205, 250, 180], 4 * i);
+        else shade.data[4 * i + 3] = 120;
+      }
+      context.putImageData(shade, 0, 0);
     }
   });
 }
 
-/* İşleme */
-function fieldsOf(source) {
-  return source.sample ? { sample_id: source.sample.id } : { image: source.file };
+/* Mesaj */
+let toastTimer = 0;
+function toast(message) {
+  clearTimeout(toastTimer);
+  $("toast").hidden = !message;
+  $("toast").querySelector("p").textContent = message || "";
 }
-async function run(source) {
+$("toast").querySelector("button").addEventListener("click", () => toast(null));
+
+/* Fotoğraflar */
+const nameOf = (id) => state.samples.find((p) => p.id === id)?.name ?? T.place;
+const openSample = (id) => { location.hash = "ana"; show(state.samples.find((p) => p.id === id)); };
+function renderGrid() {
+  const tile = (photo, name, image, onclick) => h("button", { type: "button", class: "tile", onclick, "aria-pressed": String(Boolean(photo) && photo === state.current) },
+    image, h("span", { class: "name" }, name));
+  const plus = s("svg", { class: "icon", viewBox: "0 0 24 24" }, s("path", { d: "M12 5v14M5 12h14" }));
+  $("grid").replaceChildren(
+    h("button", { type: "button", class: "tile upload", onclick: () => $("file").click() }, plus, h("strong", {}, T.upload), h("span", {}, T.uploadHint)),
+    ...(state.own ? [tile(state.own, T.ownTile, h("img", { src: state.own.url, alt: "" }), () => show(state.own))] : []),
+    ...state.samples.map((p) => tile(p, p.name, h("img", { src: p.thumbnail, alt: "" }), () => show(p))));
+  $("grid").style.setProperty("--count", $("grid").children.length);
+}
+function fieldsOf(photo) { return photo.file ? { image: photo.file } : { sample_id: photo.id }; }
+
+async function show(photo) {
   state.request?.abort();
   const mine = state.request = new AbortController();
   const form = new FormData();
-  for (const [k, v] of Object.entries(fieldsOf(source))) form.append(k, v);
-  if (source.reference) form.append("reference", source.reference);
-  $("canvas").dataset.busy = "";
-  $("busy").textContent = T.viewer.loading;
-  $("empty").hidden = true;
+  for (const [name, value] of Object.entries(fieldsOf(photo))) form.append(name, value);
+  $("photo").dataset.busy = "";
+  $("busy").textContent = T.busy;
+  toast(null);
   try {
     const result = await api("/api/enhance", form, mine.signal);
+    const [before, after, clear] = await Promise.all([result.input, result.output, result.reference].map((uri) => uri && readTones(uri)));
     if (mine.signal.aborted) return;
-    if (source.file && source.file !== state.source?.file) setPosition(50);
-    Object.assign(state, { source, result });
-    notice(source.file ? T.notice.outside : null);
-    renderAll();
+    const first = !state.current;
+    if (photo.file) state.own = photo;
+    state.current = photo;
+    $("before").src = result.input;
+    $("after").src = result.output;
+    $("save").href = result.output;
+    $("save").download = T.savedAs(photo.name);
+    $("frame").hidden = $("save").hidden = $("full").hidden = false;
+    $("name").textContent = photo.file ? T.own : photo.name;
+    $("changes").replaceChildren(changes(result.look),
+      h("p", { class: "quiet" }, [T.look.note, result.center_cropped && T.look.cropped].filter(Boolean).join(" ")));
+    state.tones?.chart.stop();
+    const chart = toneChart(before, after, clear, showTone);
+    state.tones = { before, after, chart };
+    $("tones").replaceChildren(...chart.nodes);
+    showTone(null);
+    renderGrid();
+    reveal(first);
+    onPhoto.forEach((update) => update(result));
   } catch (error) {
-    if (error.name === "AbortError") return;
-    // Keep the last good result on screen; only a first failure leaves the canvas empty.
-    if (state.result) notice(`${T.errors.title}. ${error.message}`);
-    else showEmpty(T.errors.title, error.message, () => run(source));
+    if (error.name !== "AbortError") toast(error.message);
   } finally {
-    if (state.request === mine) delete $("canvas").dataset.busy;
+    if (state.request === mine) delete $("photo").dataset.busy;
   }
 }
-function renderAll() {
-  renderViewer();
-  renderStatus();
-  renderMetrics();
-  markGallery();
-  scatterChart?.redraw();
-  network?.chart.update(state.result);
-}
-const openSample = (id) => {
-  const sample = state.samples.find((item) => item.id === id);
-  if (!sample) return;
-  run({ sample });
-  $("analysis").scrollIntoView();
-};
 
-/* Yükleme */
-function accept(file, asReference) {
-  if (!file) return;
-  let problem = null;
-  if (!["image/png", "image/jpeg"].includes(file.type)) problem = T.errors.type;
-  else if (state.limits && file.size > state.limits.max_bytes) problem = T.errors.size(num(state.limits.max_bytes / 2 ** 20));
-  if (problem) {
-    if (state.result) notice(`${T.errors.title}. ${problem}`);
-    else showEmpty(T.errors.title, problem);
-    return;
+/* Dosya açma */
+/** Check a file before sending it. The server repeats these checks. */
+async function problemWith(file) {
+  if (!["image/png", "image/jpeg"].includes(file.type)) return T.errors.type;
+  const { max_bytes: bytes = Infinity, max_pixels: pixels = Infinity } = state.limits ?? {};
+  if (file.size > bytes) return T.errors.size(Math.round(bytes / 2 ** 20));
+  try {
+    const image = await createImageBitmap(file);
+    const count = image.width * image.height;
+    image.close();
+    return count > pixels ? T.errors.pixels(Math.round(pixels / 1e6)) : null;
+  } catch {
+    return T.errors.broken;
   }
-  run(asReference && state.source?.file ? { file: state.source.file, reference: file } : { file, reference: null });
 }
-$("uploadButton").addEventListener("click", () => $("imageFile").click());
-for (const [id, asReference] of [["imageFile", false], ["referenceFile", true]]) {
-  $(id).addEventListener("change", (e) => { accept(e.target.files[0], asReference); e.target.value = ""; });
+async function openFile(file) {
+  if (!file) return;
+  location.hash = "ana";
+  const problem = await problemWith(file);
+  if (problem) { toast(problem); return; }
+  show({ file, name: file.name.replace(/\.[^.]+$/, ""), url: URL.createObjectURL(file) });
 }
-const drop = $("drop");
-const target = (e) => e.target.closest?.("[data-target]");
+$("file").addEventListener("change", (e) => { openFile(e.target.files[0]); e.target.value = ""; });
 addEventListener("dragenter", (e) => {
   if (!e.dataTransfer?.types.includes("Files")) return;
   e.preventDefault();
-  drop.querySelector('[data-target="reference"]').hidden = !state.source?.file;
-  drop.hidden = false;
+  $("drop").hidden = false;
 });
-drop.addEventListener("dragover", (e) => {
+$("drop").addEventListener("dragover", (e) => e.preventDefault());
+$("drop").addEventListener("dragleave", () => { $("drop").hidden = true; });
+$("drop").addEventListener("drop", (e) => {
   e.preventDefault();
-  drop.querySelectorAll("[data-target]").forEach((n) => n.classList.toggle("over", n === target(e)));
-});
-drop.addEventListener("dragleave", (e) => { if (!e.relatedTarget) drop.hidden = true; });
-drop.addEventListener("drop", (e) => {
-  e.preventDefault();
-  drop.hidden = true;
-  accept(e.dataTransfer.files[0], target(e)?.dataset.target === "reference");
+  $("drop").hidden = true;
+  openFile(e.dataTransfer.files[0]);
 });
 
-/* Sunum modu */
-function present(on) {
-  if (on === state.present) return;
-  state.present = on;
-  document.body.classList.toggle("present", on);
-  renderViewer();
-  if (on) {
-    scrollTo({ top: 0, behavior: "instant" });
-    document.documentElement.requestFullscreen?.().catch(() => {});
-    $("handle").focus({ preventScroll: true });
-  } else if (document.fullscreenElement) document.exitFullscreen();
+/* Sekmeler */
+const links = [...document.querySelectorAll("nav a")];
+function showPage() {
+  const current = links.find((a) => a.hash === location.hash);
+  $("ana").hidden = Boolean(current);
+  for (const a of links) {
+    if (a === current) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    document.querySelector(a.hash).hidden = a !== current;
+  }
+  scrollTo(0, 0);
 }
-$("presentButton").addEventListener("click", () => present(true));
-$("presentExit").addEventListener("click", () => present(false));
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) present(false); });
-let queued = null; // the sample N/P is heading to, so quick presses are not lost
-function stepSample(delta) {
-  if (!state.samples.length) return;
-  const now = state.samples.indexOf($("canvas").dataset.busy === "" && queued ? queued : state.source?.sample);
-  const next = now < 0 ? (delta > 0 ? 0 : state.samples.length - 1) : (now + delta + state.samples.length) % state.samples.length;
-  run({ sample: queued = state.samples[next] });
+addEventListener("hashchange", showPage);
+
+/* Tam ekran */
+function setFull(on) {
+  if (on === isFull() || (on && !state.current)) return;
+  if (on) { location.hash = "ana"; showPage(); }
+  document.body.classList.toggle("is-full", on);
+  $("full").title = on ? T.exitFull : T.full;
+  $("full").setAttribute("aria-label", $("full").title);
+  if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement) document.exitFullscreen();
+}
+$("full").addEventListener("click", () => setFull(!isFull()));
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) setFull(false); });
+
+let heading = null; // the photo N/P is moving to, so quick presses are not lost
+function next(delta) {
+  const all = [...(state.own ? [state.own] : []), ...state.samples];
+  if (!all.length) return;
+  const from = all.indexOf(isBusy() && heading ? heading : state.current);
+  show(heading = all[(from + delta + all.length) % all.length]);
 }
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key.toLowerCase();
-  if (key === "f") present(!state.present);
-  else if (state.present && key === "escape") present(false);
-  else if (state.present && key === "n") stepSample(1);
-  else if (state.present && key === "p") stepSample(-1);
-  else if (!((state.present || e.target === $("handle")) && sliderKey(e.key))) return;
+  if (key === "f") { setFull(!isFull()); e.preventDefault(); return; }
+  if ($("ana").hidden) return;
+  const onHandle = { ArrowDown: -2, ArrowUp: 2, PageDown: -10, PageUp: 10, Home: -100, End: 100 };
+  const anywhere = { ArrowLeft: -2, ArrowRight: 2 };
+  const step = anywhere[e.key] ?? (e.target === $("handle") ? onHandle[e.key] : undefined);
+  if (step) moveBy(step);
+  else if (key === "escape" && isFull()) setFull(false);
+  else if (key === "n") next(1);
+  else if (key === "p") next(-1);
+  else return;
   e.preventDefault();
 });
 
-/* Bölümler */
+/* Sonuçlar */
 function renderResults(data) {
-  const body = $("resultsBody"), R = T.results;
-  if (!data?.test) { body.replaceChildren(h("p", { class: "lead" }, data?.message || R.empty)); return; }
-  const { test, history } = data;
-  state.ranges = testRanges(test.pairs);
-  const worseOutside = state.samples.filter((p) => p.split === "validation" && verdict("mae", p.metrics.input.mae, p.metrics.output.mae) === "worse");
-  scatterChart = scatter(test.pairs, new Set(state.samples.map((p) => p.id)), () => state.source?.sample?.id, openSample);
-  body.replaceChildren(
-    h("p", { class: "lead" }, R.lead(test.count, data.split.test.groups)),
-    h("div", { class: "results" },
-      h("div", {}, meansTable(test),
-        h("p", { class: "finding" }, test.higher_mae_count ? R.maeSome(test.higher_mae_count, test.count) : R.maeNone(test.count)),
-        worseOutside.length ? h("p", {}, R.validationWorse(worseOutside.map((p) => p.id).join(", "))) : ""),
-      h("div", {}, h("h3", {}, R.scatterTitle), h("p", { class: "chart-text" }, R.scatterText), scatterChart.box)),
-    history ? h("div", { class: "history" }, h("h3", {}, R.historyTitle), h("p", { class: "chart-text" }, R.historyText(history.best_epoch)), historyChart(history).box) : "",
-    pairsTable(test.pairs));
+  const page = $("sonuclar"), R = T.test;
+  if (!data?.test) { page.replaceChildren(h("h1", {}, T.results), h("p", { class: "lead" }, data ? R.empty : T.errors.offline)); return; }
+  const { test } = data;
+  const isOpen = (id) => state.samples.some((p) => p.id === id);
+  const groups = [...new Set(test.pairs.map((p) => p.group))].map((g) => ({ g, pairs: test.pairs.filter((p) => p.group === g) }));
+  const mean = (pairs, side, name) => pairs.reduce((sum, p) => sum + p[side][name], 0) / pairs.length;
+  groups.sort((a, b) => mean(b.pairs, "output", "psnr") - mean(a.pairs, "output", "psnr"));
+  const title = h("h2", {}), charts = h("div", { class: "pair" });
+  let redraws = [];
+  onPhoto.push(() => redraws.forEach((redraw) => redraw()));
+  const panels = METRICS.map((name) => metricPanel(name, test.mean, () => choose(name)));
+  function choose(name) {
+    panels.forEach((panel, i) => panel.setAttribute("aria-pressed", String(METRICS[i] === name)));
+    const [short, , , unit] = R.metrics[name];
+    title.textContent = R.chart(short);
+    const top = Math.max(...test.pairs.flatMap((p) => [p.input[name], p.output[name]]));
+    const parts = groups.map(({ g, pairs }) => ({ g, pairs, chart: metricBars(pairs, name, top, isOpen, nameOf, () => state.current?.id, openSample) }));
+    redraws = parts.map((part) => part.chart.redraw);
+    charts.replaceChildren(...parts.map(({ g, pairs, chart }) => h("div", {},
+      h("div", { class: "group-head" }, h("h3", {}, R.terrain[g] ?? R.terrainFallback, " ", h("small", {}, R.count(pairs.length))),
+        h("p", {}, `${metric(name, mean(pairs, "input", name))} → `, h("strong", {}, metric(name, mean(pairs, "output", name))), unit && ` ${unit}`)),
+      chart.box)));
+  }
+  page.replaceChildren(h("h1", {}, R.title), h("p", { class: "lead" }, R.lead(test.count)),
+    h("div", { class: "metrics", role: "group", "aria-label": R.choose }, panels),
+    h("div", { class: "chart-head" }, title, legend()), charts, h("p", { class: "quiet" }, R.note));
+  choose(METRICS[0]);
 }
+
+/* Model */
 function renderModel(model, results) {
-  const body = $("modelBody"), M = T.model, F = M.facts;
-  if (!model) { body.replaceChildren(h("p", { class: "lead" }, M.empty)); return; }
-  state.limits = model.limits;
-  const chart = unet(model, () => state.result && { fields: fieldsOf(state.source), name: sourceName(state.source) });
-  network = { chart, side: model.input_shape[0] };
+  const page = $("model"), M = T.network;
+  if (!model) { page.replaceChildren(h("h1", {}, T.model), h("p", { class: "lead" }, M.empty)); return; }
+  const before = h("img", { alt: "" }), fix = h("canvas", {}), after = h("img", { alt: "" });
+  const network = unet(model, () => state.current && fieldsOf(state.current));
+  onPhoto.push((result) => {
+    before.src = result.input;
+    after.src = result.output;
+    paintMap(fix, result.change_map);
+    network.update(result);
+  });
+  const step = (node, i) => h("figure", {}, node, h("figcaption", {}, M.steps[i]));
   const t = model.training, split = results?.split;
-  const rate = (v) => v.toLocaleString("tr-TR", { maximumSignificantDigits: 2 });
-  const fact = (name, value, note) => h("div", {}, h("dt", {}, name), h("dd", {}, value), h("dd", {}, note));
-  body.replaceChildren(h("p", { class: "lead" }, M.lead), chart.box, h("dl", { class: "facts" },
-    fact(F.parameters, num(model.parameters), model.parameters === model.trainable_parameters ? M.parametersText : ""),
-    fact(F.loss, M.losses[t.loss] ?? t.loss, M.lossText),
-    fact(F.optimizer, t.optimizer, M.optimizerText(rate(t.initial_learning_rate), rate(t.checkpoint_learning_rate))),
-    split && fact(F.split, M.splitValue(split.train.count, split.validation.count, split.test.count), M.splitText),
-    fact(F.epoch(t.best_epoch), M.epochValue(metric("mae", results?.validation?.mean.output.mae ?? t.best_val_mae)),
-      M.epochText(t.best_epoch, t.epochs_run - t.best_epoch, t.epochs_run))));
+  page.replaceChildren(h("h1", {}, M.title),
+    h("div", { class: "sum" }, step(before, 0), h("span", {}, "+"), step(fix, 1), h("span", {}, "="), step(after, 2)),
+    h("div", { class: "learn" },
+      h("div", {}, h("h2", {}, M.learnTitle), split && h("p", {}, M.learn(split.train.count)), h("p", {}, M.best(t.epochs_run, t.best_epoch))),
+      historyChart(t.history, t.best_epoch, split?.validation.count)),
+    h("h2", {}, M.insideTitle), h("p", { class: "lead" }, M.inside(num(model.parameters))), network.box);
 }
-const links = [...document.querySelectorAll("nav a")];
-const spy = () => {
-  const line = innerHeight * .4;
-  const end = scrollY + innerHeight >= document.documentElement.scrollHeight - 4;
-  const current = end ? links.at(-1) : links.findLast((a) => document.querySelector(a.hash).getBoundingClientRect().top < line) ?? links[0];
-  links.forEach((a) => (a === current ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current")));
-};
-addEventListener("scroll", spy, { passive: true });
 
 async function start() {
+  showPage();
   setPosition(50);
-  renderViewer();
-  renderMetrics();
-  $("empty").hidden = true;
-  $("canvas").dataset.busy = "";
-  $("busy").textContent = T.viewer.starting;
+  renderGrid();
+  $("photo").dataset.busy = "";
+  $("busy").textContent = T.starting;
   const [samples, model, results] = await Promise.allSettled([api("/api/samples"), api("/api/model"), api("/api/results")]);
-  delete $("canvas").dataset.busy;
-  state.samples = samples.value?.samples ?? [];
-  renderGallery(samples.value?.message ?? samples.reason?.message);
+  delete $("photo").dataset.busy;
+  state.limits = model.value?.limits;
+  const order = (p) => { const i = T.places.findIndex(([id]) => id === p.id); return i < 0 ? T.places.length : i; };
+  state.samples = (samples.value?.samples ?? []).sort((a, b) => order(a) - order(b))
+    .map((p) => ({ ...p, name: T.places[order(p)]?.[1] ?? T.place }));
+  renderGrid();
   renderResults(results.value);
   renderModel(model.value, results.value);
-  spy();
-  if (state.samples.length) await run({ sample: state.samples[0] });
-  else if (samples.reason) showEmpty(T.errors.offlineTitle, samples.reason.message, start);
-  else showEmpty(T.errors.emptyTitle, samples.value.message);
+  document.body.classList.toggle("no-photo", !state.samples.length);
+  if (samples.reason) toast(samples.reason.message);
+  if (state.samples.length) await show(state.samples[0]);
 }
+onPhoto.push(() => document.body.classList.remove("no-photo"));
 start();
